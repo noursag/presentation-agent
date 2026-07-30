@@ -1,0 +1,10 @@
+google-genai==2.14.0
+python-dotenv==1.2.2
+python-pptx==1.0.2
+requests==2.34.2
+ddgs==9.14.4
+svglib==2.0.2
+reportlab==5.0.0
+pycairo==1.29.0
+rlPyCairo==0.4.0
+pillow==12.0.0
