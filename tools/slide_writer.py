@@ -6,7 +6,6 @@ from pptx.enum.text import MSO_AUTO_SIZE
 
 OUTPUT_PATH = "output/presentation.pptx"
 
-# --- Simple theme, applied consistently across every slide ---
 ACCENT_COLOR = RGBColor(0x2E, 0x74, 0xB5)   # deep blue
 TEXT_COLOR = RGBColor(0x2B, 0x2B, 0x2B)     # near-black, softer than pure black
 FONT_NAME = "Century Gothic"
@@ -20,16 +19,14 @@ ICON_POSITIONS = {
 ICON_HEIGHT = Inches(0.8)
 POSITION_CYCLE = ["top_right", "top_left", "bottom_right", "bottom_left"]
 
-# A large feature illustration occupies the right half of the slide,
-# instead of sitting in a small corner like a regular icon
+
 LARGE_ILLUSTRATION_POS = (Inches(6.3), Inches(1.9))
 LARGE_ILLUSTRATION_HEIGHT = Inches(4.6)
 
 LIGHT_TINT = RGBColor(0xEA, 0xF2, 0xFA)   # very light blue, for subtle panels
 DIVIDER_COLOR = RGBColor(0xD5, 0xD9, 0xDD)  # soft grey, for the two_column divider
 
-# Tracks the last icon position used, so we can rotate automatically if the
-# model requests the same corner repeatedly instead of varying it itself.
+
 _last_icon_position = {"value": None}
 
 
@@ -37,7 +34,6 @@ def _resolve_icon_position(requested: str) -> str:
     if requested != _last_icon_position["value"]:
         _last_icon_position["value"] = requested
         return requested
-    # Same as last time -> rotate to the next position in the cycle
     next_index = (POSITION_CYCLE.index(requested) + 1) % len(POSITION_CYCLE)
     new_position = POSITION_CYCLE[next_index]
     _last_icon_position["value"] = new_position
@@ -93,7 +89,6 @@ def _style_title(slide, title, top_icon_side=None):
     run.font.color.rgb = TEXT_COLOR
     run.font.name = FONT_NAME
 
-    # Rough estimate of whether the title wraps to a second line
     chars_per_line = title_width_in * 3.3
     estimated_lines = max(1, -(-len(title) // int(chars_per_line)))  # ceiling division
     bar_y = Inches(1.15) if estimated_lines == 1 else Inches(1.75)
@@ -137,11 +132,6 @@ def write_slide(
     blank_layout = prs.slide_layouts[6]
     slide = prs.slides.add_slide(blank_layout)
 
-    # Resolve icon positions BEFORE drawing the title, so the title can
-    # leave room on whichever side (left/right) an icon will actually land.
-    # Large illustrations are handled separately — they don't rotate
-    # through corners and don't affect the title layout, since they sit
-    # lower on the slide.
     resolved_icons = []
     for icon in (icons or []):
         if icon.get("size") == "large":
@@ -162,16 +152,12 @@ def write_slide(
             top_icon_side = "left"
             break
 
-    # Whether a large illustration is present on this slide — if so, text
-    # layouts need to narrow themselves to leave room on the right
+   
     has_large_illustration = any(icon["position"] == "large" for icon in resolved_icons)
 
     content_start = _style_title(slide, title, top_icon_side=top_icon_side)
 
     if layout == "bullets":
-        # Fallback: if no bullets were provided, try left/right content
-        # first (the model sometimes uses those fields even when the
-        # layout is 'bullets'), then fall back to notes as a last resort
         effective_bullets = bullets
         if not effective_bullets:
             combined = "\n".join(filter(None, [left_content, right_content]))
@@ -182,11 +168,7 @@ def write_slide(
         effective_bullets = effective_bullets or ["(No content provided)"]
         effective_bullets = [_clean_text(b) for b in effective_bullets]
 
-        # Box reaches almost to the bottom of the slide, and text shrinks
-        # to fit inside it instead of overflowing past the slide edge
-        # Manually scale font size based on total content length, since
-        # PowerPoint's own auto-fit calculation doesn't apply when the file
-        # is generated programmatically rather than edited live in the app.
+        
         total_chars = sum(len(b) for b in effective_bullets)
         if total_chars > 500:
             body_font_size = Pt(14)
@@ -223,14 +205,10 @@ def write_slide(
         effective_number = stat_number or "—"
         effective_label = _clean_text(stat_label or (notes[:100] if notes else "(No content provided)"))
 
-        # stat_callout is meant for short punchy numbers (e.g. "70%", "1986").
-        # If the model puts a long formula/sentence here instead, shrink the
-        # font and enable wrapping so it never renders oversized or overflows.
         is_short = len(effective_number) <= 8
         stat_font_size = Pt(64) if is_short else Pt(30)
 
-        # Light tinted panel behind the stat, so this layout reads as a
-        # distinct "featured" moment rather than just more text on a page
+      
         panel_width = Inches(5.2) if has_large_illustration else Inches(6.5)
         panel = slide.shapes.add_shape(
             1, Inches(0.5), content_start + Inches(0.2), panel_width, Inches(2.9)
@@ -288,7 +266,6 @@ def write_slide(
     else:
         return f"Unknown layout '{layout}'. Must be bullets, stat_callout, or two_column."
 
-    # Place each icon at its already-resolved position
     for icon in resolved_icons:
         path = icon.get("path")
         position = icon.get("position")
@@ -301,7 +278,15 @@ def write_slide(
             x, y = ICON_POSITIONS[position]
             slide.shapes.add_picture(path, x, y, height=ICON_HEIGHT)
 
-    slide.notes_slide.notes_text_frame.text = notes
+  
+    try:
+        notes_slide = slide.notes_slide
+        if notes_slide is not None and notes_slide.notes_text_frame is not None:
+            notes_slide.notes_text_frame.text = notes
+        else:
+            print(f"[Warning: could not attach speaker notes to slide '{title}' — notes_text_frame unavailable]")
+    except Exception as e:
+        print(f"[Warning: failed to attach speaker notes to slide '{title}': {e}]")
 
     prs.save(OUTPUT_PATH)
     return f"Slide '{title}' added using layout '{layout}'. Deck now has {len(prs.slides)} slides."
