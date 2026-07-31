@@ -1,4 +1,7 @@
 venv/
 .env
+assets/icons_cache/
+assets/illustrations_cache/
+output/
 __pycache__/
 *.pyc
