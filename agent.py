@@ -167,12 +167,20 @@ def _call_tool_safely(fn, kwargs, fn_name=None):
 
 def _send_with_retry(chat, message, max_retries=5):
     """
-    Sends a message to Gemini, automatically retrying with a wait if the
-    free-tier rate limit is hit, instead of letting the whole run crash.
+    Sends a message to Gemini, automatically retrying on failures instead
+    of crashing the whole run. This covers both rate-limit errors (429)
+    and occasional malformed/empty responses from the API itself, which
+    the SDK sometimes fails to parse cleanly — both are usually transient
+    and succeed on a retry a few seconds later.
     """
     for attempt in range(max_retries):
         try:
-            return chat.send_message(message)
+            response = chat.send_message(message)
+            # Defensive check: make sure the response actually has usable
+            # content before returning it, instead of trusting it blindly
+            if not response.candidates or not response.candidates[0].content.parts:
+                raise ValueError("Empty or malformed response from the API")
+            return response
         except errors.ClientError as e:
             if e.code == 429:
                 wait_time = 20
@@ -180,7 +188,12 @@ def _send_with_retry(chat, message, max_retries=5):
                 time.sleep(wait_time)
             else:
                 raise
-    raise RuntimeError("Gave up after repeated rate-limit errors. Try again in a minute.")
+        except Exception as e:
+            wait_time = 5
+            print(f"[Transient API error ({e}) — retrying in {wait_time}s (attempt {attempt + 1}/{max_retries})]")
+            time.sleep(wait_time)
+
+    raise RuntimeError("Gave up after repeated errors from the Gemini API. Try again in a minute.")
 
 def run_agent(topic: str, num_slides: int):
     chat = client.chats.create(
