@@ -6,16 +6,9 @@ from pptx.enum.text import MSO_AUTO_SIZE
 
 OUTPUT_PATH = "output/presentation.pptx"
 
-# The Python list is the single source of truth for the deck's content.
-# The .pptx file is fully regenerated from this list on every write/revise
-# call, rather than being opened and mutated in place. This trades a small
-# amount of redundant work (rebuilding N slides on every call) for complete
-# reliability — python-pptx's slide deletion has real internal limitations
-# (orphaned parts causing filename collisions on save) that made in-place
-# editing unreliable. Rebuilding from a clean list sidesteps that entirely.
+
 _slide_specs = []
 
-# --- Simple theme, applied consistently across every slide ---
 ACCENT_COLOR = RGBColor(0x2E, 0x74, 0xB5)   # deep blue
 TEXT_COLOR = RGBColor(0x2B, 0x2B, 0x2B)     # near-black, softer than pure black
 FONT_NAME = "Century Gothic"
@@ -29,16 +22,14 @@ ICON_POSITIONS = {
 ICON_HEIGHT = Inches(0.8)
 POSITION_CYCLE = ["top_right", "top_left", "bottom_right", "bottom_left"]
 
-# A large feature illustration occupies the right half of the slide,
-# instead of sitting in a small corner like a regular icon
+
 LARGE_ILLUSTRATION_POS = (Inches(6.3), Inches(1.9))
 LARGE_ILLUSTRATION_HEIGHT = Inches(4.6)
 
 LIGHT_TINT = RGBColor(0xEA, 0xF2, 0xFA)   # very light blue, for subtle panels
 DIVIDER_COLOR = RGBColor(0xD5, 0xD9, 0xDD)  # soft grey, for the two_column divider
 
-# Tracks the last icon position used, so we can rotate automatically if the
-# model requests the same corner repeatedly instead of varying it itself.
+
 _last_icon_position = {"value": None}
 
 
