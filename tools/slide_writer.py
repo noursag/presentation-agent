@@ -6,6 +6,16 @@ from pptx.enum.text import MSO_AUTO_SIZE
 
 OUTPUT_PATH = "output/presentation.pptx"
 
+# The Python list is the single source of truth for the deck's content.
+# The .pptx file is fully regenerated from this list on every write/revise
+# call, rather than being opened and mutated in place. This trades a small
+# amount of redundant work (rebuilding N slides on every call) for complete
+# reliability — python-pptx's slide deletion has real internal limitations
+# (orphaned parts causing filename collisions on save) that made in-place
+# editing unreliable. Rebuilding from a clean list sidesteps that entirely.
+_slide_specs = []
+
+# --- Simple theme, applied consistently across every slide ---
 ACCENT_COLOR = RGBColor(0x2E, 0x74, 0xB5)   # deep blue
 TEXT_COLOR = RGBColor(0x2B, 0x2B, 0x2B)     # near-black, softer than pure black
 FONT_NAME = "Century Gothic"
@@ -19,14 +29,16 @@ ICON_POSITIONS = {
 ICON_HEIGHT = Inches(0.8)
 POSITION_CYCLE = ["top_right", "top_left", "bottom_right", "bottom_left"]
 
-
+# A large feature illustration occupies the right half of the slide,
+# instead of sitting in a small corner like a regular icon
 LARGE_ILLUSTRATION_POS = (Inches(6.3), Inches(1.9))
 LARGE_ILLUSTRATION_HEIGHT = Inches(4.6)
 
 LIGHT_TINT = RGBColor(0xEA, 0xF2, 0xFA)   # very light blue, for subtle panels
 DIVIDER_COLOR = RGBColor(0xD5, 0xD9, 0xDD)  # soft grey, for the two_column divider
 
-
+# Tracks the last icon position used, so we can rotate automatically if the
+# model requests the same corner repeatedly instead of varying it itself.
 _last_icon_position = {"value": None}
 
 
@@ -58,11 +70,31 @@ def _clean_text(text: str) -> str:
     return "\n".join(cleaned_lines)
 
 
-def _get_presentation() -> Presentation:
+def _safe_save(prs: Presentation):
+    try:
+        prs.save(OUTPUT_PATH)
+    except PermissionError:
+        raise PermissionError(
+            "Can't save — output/presentation.pptx is currently open in PowerPoint. "
+            "Close it and try again."
+        )
+
+
+def _rebuild_pptx():
+    """
+    Builds a brand-new Presentation from scratch and replays every slide
+    spec in _slide_specs, in order, then saves it. Called after every
+    write_slide or revise_slide call. Icon-position rotation naturally
+    stays consistent across rebuilds since specs always replay in the
+    same order.
+    """
     os.makedirs("output", exist_ok=True)
-    if os.path.exists(OUTPUT_PATH):
-        return Presentation(OUTPUT_PATH)
-    return Presentation()
+    _last_icon_position["value"] = None  # reset rotation so a full replay is deterministic
+    prs = Presentation()
+    for spec in _slide_specs:
+        _build_slide(prs, **spec)
+    _safe_save(prs)
+    return prs
 
 
 def _style_title(slide, title, top_icon_side=None):
@@ -90,35 +122,24 @@ def _style_title(slide, title, top_icon_side=None):
     run.font.name = FONT_NAME
 
     chars_per_line = title_width_in * 3.3
-    estimated_lines = max(1, -(-len(title) // int(chars_per_line)))  # ceiling division
+    estimated_lines = max(1, -(-len(title) // int(chars_per_line)))
     bar_y = Inches(1.15) if estimated_lines == 1 else Inches(1.75)
 
-    bar = slide.shapes.add_shape(1, title_x, bar_y, Inches(1.2), Pt(4))  # 1 = rectangle
+    bar = slide.shapes.add_shape(1, title_x, bar_y, Inches(1.2), Pt(4))
     bar.fill.solid()
     bar.fill.fore_color.rgb = ACCENT_COLOR
     bar.line.fill.background()
 
-    return bar_y + Inches(0.35)  # safe Y position for body content to start
+    return bar_y + Inches(0.35)
 
 
-def write_slide(
-    title: str,
-    layout: str = None,
-    bullets: list[str] = None,
-    stat_number: str = None,
-    stat_label: str = None,
-    left_content: str = None,
-    right_content: str = None,
-    notes: str = "",
-    icons: list[dict] = None,
-) -> str:
+def _build_slide(prs, layout, title, bullets, stat_number, stat_label,
+                  left_content, right_content, notes, icons):
     """
-    Adds one slide to the presentation using a specific layout.
-    Defensive by design: if the expected content for a layout is missing
-    (e.g. the model forgot to pass 'bullets' for a bullets-layout slide),
-    falls back to using the notes text instead of producing a blank slide.
-    If 'layout' itself is missing or invalid, it's inferred from whichever
-    content fields were actually provided.
+    Does the actual work of building one slide's content — title, layout-
+    specific body, icons, and speaker notes. Shared by write_slide (adds a
+    new slide) and revise_slide (replaces an existing one), so both use
+    identical rendering logic instead of two copies that could drift apart.
     """
     if layout not in ("bullets", "stat_callout", "two_column"):
         if left_content or right_content:
@@ -128,7 +149,6 @@ def write_slide(
         else:
             layout = "bullets"
 
-    prs = _get_presentation()
     blank_layout = prs.slide_layouts[6]
     slide = prs.slides.add_slide(blank_layout)
 
@@ -152,7 +172,6 @@ def write_slide(
             top_icon_side = "left"
             break
 
-   
     has_large_illustration = any(icon["position"] == "large" for icon in resolved_icons)
 
     content_start = _style_title(slide, title, top_icon_side=top_icon_side)
@@ -168,7 +187,6 @@ def write_slide(
         effective_bullets = effective_bullets or ["(No content provided)"]
         effective_bullets = [_clean_text(b) for b in effective_bullets]
 
-        
         total_chars = sum(len(b) for b in effective_bullets)
         if total_chars > 500:
             body_font_size = Pt(14)
@@ -208,7 +226,6 @@ def write_slide(
         is_short = len(effective_number) <= 8
         stat_font_size = Pt(64) if is_short else Pt(30)
 
-      
         panel_width = Inches(5.2) if has_large_illustration else Inches(6.5)
         panel = slide.shapes.add_shape(
             1, Inches(0.5), content_start + Inches(0.2), panel_width, Inches(2.9)
@@ -263,9 +280,6 @@ def write_slide(
             tf.paragraphs[0].font.color.rgb = TEXT_COLOR
             tf.paragraphs[0].font.name = FONT_NAME
 
-    else:
-        return f"Unknown layout '{layout}'. Must be bullets, stat_callout, or two_column."
-
     for icon in resolved_icons:
         path = icon.get("path")
         position = icon.get("position")
@@ -278,7 +292,6 @@ def write_slide(
             x, y = ICON_POSITIONS[position]
             slide.shapes.add_picture(path, x, y, height=ICON_HEIGHT)
 
-  
     try:
         notes_slide = slide.notes_slide
         if notes_slide is not None and notes_slide.notes_text_frame is not None:
@@ -288,5 +301,68 @@ def write_slide(
     except Exception as e:
         print(f"[Warning: failed to attach speaker notes to slide '{title}': {e}]")
 
-    prs.save(OUTPUT_PATH)
-    return f"Slide '{title}' added using layout '{layout}'. Deck now has {len(prs.slides)} slides."
+    return layout
+
+
+def write_slide(
+    title: str,
+    layout: str = None,
+    bullets: list[str] = None,
+    stat_number: str = None,
+    stat_label: str = None,
+    left_content: str = None,
+    right_content: str = None,
+    notes: str = "",
+    icons: list[dict] = None,
+) -> str:
+    """
+    Adds a new slide to the end of the presentation using a specific layout.
+    Defensive by design: if the expected content for a layout is missing,
+    falls back to using the notes text instead of producing a blank slide.
+    If 'layout' itself is missing or invalid, it's inferred from whichever
+    content fields were actually provided.
+    """
+    spec = dict(
+        layout=layout, title=title, bullets=bullets, stat_number=stat_number,
+        stat_label=stat_label, left_content=left_content, right_content=right_content,
+        notes=notes, icons=icons,
+    )
+    _slide_specs.append(spec)
+    _rebuild_pptx()
+    return f"Slide '{title}' added. Deck now has {len(_slide_specs)} slides."
+
+
+def revise_slide(
+    slide_number: int,
+    title: str,
+    layout: str = None,
+    bullets: list[str] = None,
+    stat_number: str = None,
+    stat_label: str = None,
+    left_content: str = None,
+    right_content: str = None,
+    notes: str = "",
+    icons: list[dict] = None,
+) -> str:
+    """
+    Replaces an existing slide (by its 1-indexed position, matching the
+    numbering shown by read_deck) with newly built content, keeping it in
+    the same position in the deck. This is what makes the agent's
+    self-critique step real: after read_deck, it can actually fix a slide
+    it judges to be weak, not just note that it should. Implemented as a
+    spec replacement + full rebuild, not in-place file editing, since
+    python-pptx's slide deletion has real internal limitations that made
+    in-place editing unreliable.
+    """
+    total = len(_slide_specs)
+    if slide_number < 1 or slide_number > total:
+        return f"Invalid slide_number {slide_number}. The deck currently has {total} slides."
+
+    spec = dict(
+        layout=layout, title=title, bullets=bullets, stat_number=stat_number,
+        stat_label=stat_label, left_content=left_content, right_content=right_content,
+        notes=notes, icons=icons,
+    )
+    _slide_specs[slide_number - 1] = spec
+    _rebuild_pptx()
+    return f"Slide {slide_number} revised (now '{title}'). Deck still has {len(_slide_specs)} slides."
