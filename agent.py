@@ -11,6 +11,7 @@ import time
 from google.genai import errors
 import inspect
 from tools.illustration_search import get_illustration
+from tools.slide_writer import write_slide, revise_slide
 
 _recent_icon_paths = []  # tracks real icon file paths successfully fetched this run
 
@@ -44,6 +45,7 @@ TOOL_MAP = {
     "write_slide": write_slide,
     "read_deck": read_deck,
     "get_illustration": get_illustration,
+    "revise_slide": revise_slide,
 }
 
 TOOLS = [
@@ -114,6 +116,36 @@ TOOLS = [
                "required": ["keyword"],
             },
         ),
+        types.FunctionDeclaration(
+            name="revise_slide",
+            description="Replaces an existing slide's content in place (same position in the deck), by its slide number as shown by read_deck. Use this after reviewing the deck to fix any slide that has generic bullets, a cliché header, no real content, or repeats a layout too many times in a row.",
+            parameters={
+               "type": "OBJECT",
+               "properties": {
+                  "slide_number": {"type": "INTEGER", "description": "The 1-indexed slide number to replace, as shown by read_deck"},
+                  "layout": {"type": "STRING", "enum": ["bullets", "stat_callout", "two_column"]},
+                  "title": {"type": "STRING"},
+                  "bullets": {"type": "ARRAY", "items": {"type": "STRING"}},
+                  "stat_number": {"type": "STRING"},
+                  "stat_label": {"type": "STRING"},
+                  "left_content": {"type": "STRING"},
+                  "right_content": {"type": "STRING"},
+                  "notes": {"type": "STRING"},
+                  "icons": {
+                    "type": "ARRAY",
+                    "items": {
+                     "type": "OBJECT",
+                     "properties": {
+                        "path": {"type": "STRING"},
+                        "position": {"type": "STRING", "enum": ["top_right", "top_left", "bottom_right", "bottom_left"]},
+                        "size": {"type": "STRING", "enum": ["large"]},
+                     },
+                    },
+                  },
+                },
+               "required": ["slide_number", "title", "notes"],
+            },
+        ),
     ])
 ]
 
@@ -125,25 +157,25 @@ YOUR PROCESS:
 3. For each slide, use get_icon to fetch 1-2 relevant icons and pass their file paths into write_slide's icons argument.
 4. For every slide, write thorough speaker notes that explain every term and claim on that slide in plain language, as if teaching someone who has never seen it before.
 5. After building all content slides, call read_deck to review your own work.
-6. Check your deck against these anti-patterns and fix any slide that has them by calling write_slide again is not possible (slides can't be edited once added) — so be careful to avoid these the first time:
+6. After building all content slides, call read_deck to review your own work. For each slide, check it against these anti-patterns:
    - Every slide having exactly the same number of generic one-line bullets
    - Headers that are cliché phrases like "Introduction" or "Conclusion" with no specific content
    - Bullets that just restate the title instead of adding real information
    - No concrete numbers, sources, or examples anywhere
+   - Three or more consecutive slides using the same layout
+   If any slide trips one of these, call revise_slide with that slide's number and improved content. You may revise more than one slide if needed. Do not revise a slide that's already strong just to make a change.
 7. As your final slide, add one more slide (layout: bullets) titled "Questions to Prepare For" listing 4-6 specific questions an instructor might ask about this content, based on what's actually in the deck.
 8. Once the final slide is added, reply with plain text confirming the presentation is complete. Do not call any more functions after that.
 For every slide with layout 'bullets' or 'stat_callout', call get_illustration with a keyword matching that slide's specific topic, and add it to write_slide's icons argument as {"path": <path returned>, "size": "large"}. Vary the keyword per slide so illustrations differ across the deck where possible. For layout 'two_column', do NOT use a large illustration — those slides are already full of text in both columns; use a small regular icon instead (no "size" field, just "position").
 stat_callout is only for short numbers or short phrases like a year or percentage — never use it for formulas, equations, or full sentences
 
+
 Be specific and concrete. Avoid generic AI-sounding phrasing at all costs.
 """
 
 ARGUMENT_ALIASES = {
-    "write_slide": {
-        "uniqueItems": "bullets",
-        "items": "bullets",
-        "points": "bullets",
-    }
+    "write_slide": {"uniqueItems": "bullets", "items": "bullets", "points": "bullets"},
+    "revise_slide": {"uniqueItems": "bullets", "items": "bullets", "points": "bullets"},
 }
 
 def _normalize_args(fn_name, kwargs):
