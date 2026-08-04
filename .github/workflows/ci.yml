@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [ "main" ]
+    branches: ["main"]
   pull_request:
-    branches: [ "main" ]
+    branches: ["main"]
 
 jobs:
   build-and-check:
@@ -28,16 +28,3 @@ jobs:
         run: |
           python -m py_compile agent.py app.py main.py
           find tools -name "*.py" -exec python -m py_compile {} +
-
-      - name: Lint import sanity check
-        run: |
-          python -c "import ast, sys
-for f in ['agent.py', 'app.py', 'main.py']:
-    with open(f) as file:
-        try:
-            ast.parse(file.read(), filename=f)
-            print(f'{f}: OK')
-        except SyntaxError as e:
-            print(f'{f}: SYNTAX ERROR - {e}')
-            sys.exit(1)
-"
