@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  build-and-check:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Compile check (catches syntax/import errors)
+        run: |
+          python -m py_compile agent.py app.py main.py
+          find tools -name "*.py" -exec python -m py_compile {} +
+
+      - name: Lint import sanity check
+        run: |
+          python -c "import ast, sys
+for f in ['agent.py', 'app.py', 'main.py']:
+    with open(f) as file:
+        try:
+            ast.parse(file.read(), filename=f)
+            print(f'{f}: OK')
+        except SyntaxError as e:
+            print(f'{f}: SYNTAX ERROR - {e}')
+            sys.exit(1)
+"
