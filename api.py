@@ -4,7 +4,7 @@ import base64
 import contextlib
 import traceback
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Header, HTTPException, Depends
 from pydantic import BaseModel
 import uvicorn
 
@@ -13,6 +13,16 @@ from agent import run_agent
 app = FastAPI(title="Presentation Agent API")
 
 OUTPUT_PATH = "output/presentation.pptx"
+API_KEY = os.environ.get("AGENT_API_KEY")
+
+
+def verify_api_key(x_api_key: str = Header(None)):
+    if not API_KEY:
+        # No key configured on the server side — fail loudly rather than
+        # silently allowing unauthenticated access.
+        raise HTTPException(status_code=500, detail="Server has no AGENT_API_KEY configured.")
+    if x_api_key != API_KEY:
+        raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key header.")
 
 
 class GenerateRequest(BaseModel):
@@ -36,7 +46,7 @@ def health():
 
 
 @app.post("/generate", response_model=GenerateResponse)
-def generate(req: GenerateRequest):
+def generate(req: GenerateRequest, _: None = Depends(verify_api_key)):
     log_buffer = io.StringIO()
 
     try:
