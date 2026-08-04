@@ -7,5 +7,5 @@ svglib==2.0.2
 reportlab==5.0.0
 pycairo==1.29.0
 rlPyCairo==0.4.0
-pillow==12.0.0
+pillow==10.4.0
 streamlit==1.28.0
